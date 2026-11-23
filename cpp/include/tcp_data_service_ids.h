@@ -29,6 +29,13 @@ enum class ServiceId : std::uint32_t {
     kRecovery = 8,
     /** Read-only version/capability/topology negotiation; Legacy motion unchanged. */
     kProtocol = 9,
+    kModelMaintenance = 10,
+};
+
+enum class ModelMaintenanceMethod : std::uint32_t {
+    kRequestPermission = 1, kGetPermission = 2, kPrepareActivation = 3, kGetOperation = 4,
+    kGetCalibrationBinding = 5, kUploadCalibration = 6, kGetCalibrationDeployment = 7,
+    kCommitCalibrationDeployment = 8, kDiscardCalibrationDeployment = 9,
 };
 
 /** Mirrors robot::platform::NetworkConfigAction values. */
@@ -54,6 +61,8 @@ enum class StorageMethod : std::uint32_t {
 };
 
 enum class SystemMethod : std::uint32_t {
+    /** Internal aggregate robot metadata, schema 1; empty request, raw UTF-8 JSON. */
+    kGetRobotInfo = 14,
     /** Read-only physical-button encoder baseline progress (schema 1). */
     kGetEncoderBaselineStatus = 13,
     kGetCapabilities = 1,
