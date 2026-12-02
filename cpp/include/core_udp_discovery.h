@@ -36,7 +36,7 @@ struct DiscoveredServer {
  *
  * @param client_id         Panel / SDK client id (HMAC + session bookkeeping).
  * @param core_request_port Destination UDP port (same as CoreUdpServer local_port).
- * @param telemetry_port    Telemetry UDP port (same as CoreUdpServer telemetry port).
+ * @param telemetry_port    Telemetry receive port to advertise, or zero during discovery before binding a receiver.
  * @param local_ack_port    Local bind port for the handshake reply (same as CoreUdpClient ack port).
  * @param probe_ips         Unicast, multicast, and/or 255.255.255.255 targets.
  * @param timeout_ms        Per-attempt wait for SdkHandshakeRes.

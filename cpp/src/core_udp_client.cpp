@@ -141,6 +141,10 @@ CoreResponseVariantPtr CoreUdpClient::waitAck(uint16_t client_id, uint32_t seque
     return CoreResponseVariantPtr{};
 }
 
+int CoreUdpClient::telemetryPort() const {
+    return udp_get_receive_port(telemetry_udp_node_ptr_.get());
+}
+
 void CoreUdpClient::close(){
     is_running_ = false;
     ack_cv_.notify_all();

@@ -46,6 +46,7 @@ namespace robot::platform {
             bool receive(SrvState& data, int timeout_us);
             CoreResponseVariantPtr waitAck(uint16_t client_id, uint32_t sequence_id, float timeout_ms);
             void close();
+            int telemetryPort() const;
             CommandResponseStatus getLastStatus() const;
 
         private:
