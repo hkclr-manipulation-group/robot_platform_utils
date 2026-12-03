@@ -173,6 +173,15 @@ CommandResponseStatus CoreUdpClient::getLastStatus() const{
     return last_status_.load();
 }
 
+bool CoreUdpClient::refreshTelemetryRoute() const {
+    const auto& destination = send_udp_node_ptr_->send_addr;
+    // A zero-length UDP datagram opens the return path without issuing a
+    // request or changing the telemetry subscription set by the handshake.
+    const char unused = 0;
+    return sendto(telemetry_udp_node_ptr_->receive_fd, &unused, 0, 0,
+        reinterpret_cast<const sockaddr*>(&destination), sizeof(destination)) == 0;
+}
+
 int CoreUdpClient::telemetryPort() const {
     return udp_get_receive_port(telemetry_udp_node_ptr_.get());
 }

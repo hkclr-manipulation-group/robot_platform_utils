@@ -49,6 +49,7 @@ namespace robot::platform {
             CoreResponseVariantPtr waitAck(uint16_t client_id, uint32_t sequence_id, float timeout_ms);
             void close();
             CommandResponseStatus getLastStatus() const;
+            bool refreshTelemetryRoute() const;
             int telemetryPort() const;
             int localAckPort() const;
 
