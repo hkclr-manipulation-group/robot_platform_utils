@@ -14,6 +14,7 @@ constexpr std::uint64_t kFeatures = kJointPosition | kOperationStatus;
 constexpr std::uint64_t kCartesianPose = 1ull << 10, kCartesianLine = 1ull << 11, kMixedSpace = 1ull << 12;
 constexpr std::uint64_t kMixedFeatures = kFeatures | kCartesianPose | kCartesianLine | kMixedSpace;
 constexpr std::uint64_t kJointPositionServo = 1ull << 13;
+constexpr std::uint64_t kJointPositionServoVelocityActuator = 1ull << 14;
 enum class Kind : std::uint16_t {
     Submit = 1, Query = 2, Status = 3,
     ServoOpen = 4, ServoUpdate = 5, ServoEnd = 6, ServoQuery = 7, ServoStatus = 8
