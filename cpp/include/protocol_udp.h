@@ -13,7 +13,11 @@ constexpr std::uint64_t kJointPosition = 1ull << 8, kOperationStatus = 1ull << 9
 constexpr std::uint64_t kFeatures = kJointPosition | kOperationStatus;
 constexpr std::uint64_t kCartesianPose = 1ull << 10, kCartesianLine = 1ull << 11, kMixedSpace = 1ull << 12;
 constexpr std::uint64_t kMixedFeatures = kFeatures | kCartesianPose | kCartesianLine | kMixedSpace;
-enum class Kind : std::uint16_t { Submit = 1, Query = 2, Status = 3 };
+constexpr std::uint64_t kJointPositionServo = 1ull << 13;
+enum class Kind : std::uint16_t {
+    Submit = 1, Query = 2, Status = 3,
+    ServoOpen = 4, ServoUpdate = 5, ServoEnd = 6, ServoQuery = 7, ServoStatus = 8
+};
 enum class Phase : std::uint16_t { Received = 1, Accepted = 2, Running = 3, Succeeded = 4,
     Failed = 5, Superseded = 6, Expired = 7, Unknown = 8 };
 enum class Reason : std::uint16_t { None = 0, Invalid = 1, Unsupported = 2, Revision = 3,
@@ -37,7 +41,41 @@ struct Command {
 };
 struct Status { Phase phase = Phase::Received; Reason reason = Reason::None;
     std::uint32_t execution_sequence = 0; std::uint64_t diagnostics = 0; };
-struct Packet { Kind kind = Kind::Submit; Context context; Command command; Status status; };
+struct ServoOpen {
+    std::uint32_t component = 0;
+    std::uint32_t period_us = 0;
+    std::uint32_t timeout_us = 0;
+};
+struct ServoUpdate {
+    std::uint64_t sample = 0;
+    std::uint64_t acquired_us = 0;
+    std::uint16_t joint_count = 0;
+    std::array<float, base::kMaxJoints> radians{};
+};
+enum class ServoPhase : std::uint16_t { Unknown, Armed, Tracking, Stopping, Stopped, Fault };
+struct ServoStatus {
+    ServoPhase phase = ServoPhase::Unknown;
+    Reason reason = Reason::None;
+    std::uint32_t period_us = 0;
+    std::uint32_t timeout_us = 0;
+    std::uint64_t received_sample = 0;
+    std::uint64_t applied_sample = 0;
+};
+struct Packet {
+    Kind kind = Kind::Submit;
+    Context context; // For servo packets, command is the session-scoped stream ID.
+    Command command;
+    Status status;
+    ServoOpen servo_open;
+    ServoUpdate servo_update;
+    ServoStatus servo_status;
+};
+inline bool isServo(Kind kind) {
+    return kind >= Kind::ServoOpen && kind <= Kind::ServoStatus;
+}
+inline bool validServoTiming(std::uint32_t period_us, std::uint32_t timeout_us) {
+    return period_us && timeout_us > period_us && timeout_us <= 5000000;
+}
 inline bool terminal(Phase p) { return p >= Phase::Succeeded; }
 inline bool valid(const Context& c) {
     return c.client && c.session && c.sequence && c.command && (c.boot_high || c.boot_low) &&
@@ -76,6 +114,78 @@ inline bool getFloat(base::Reader& r, float& v) {
 inline bool looksV2(const std::uint8_t* data, std::size_t size) {
     return data && size >= 4 && data[0] == 'S' && data[1] == 'R' && data[2] == 'U' && data[3] == '2';
 }
+inline bool encodeServo(const Packet& p, base::Writer& body) {
+    switch (p.kind) {
+    case Kind::ServoOpen: {
+        const auto& open = p.servo_open;
+        return open.component && validServoTiming(open.period_us, open.timeout_us) &&
+            body.put(open.component) && body.put(open.period_us) && body.put(open.timeout_us);
+    }
+    case Kind::ServoUpdate: {
+        const auto& update = p.servo_update;
+        if (!update.sample || !update.acquired_us || !update.joint_count ||
+            update.joint_count > update.radians.size() || !body.put(update.sample) ||
+            !body.put(update.acquired_us) || !body.put(update.joint_count) ||
+            !body.put(std::uint16_t(0))) return false;
+        for (std::size_t i = 0; i < update.joint_count; ++i)
+            if (!std::isfinite(update.radians[i]) || !putFloat(body, update.radians[i])) return false;
+        return true;
+    }
+    case Kind::ServoStatus: {
+        const auto& status = p.servo_status;
+        return status.phase <= ServoPhase::Fault && status.reason <= Reason::Planner &&
+            status.applied_sample <= status.received_sample &&
+            ((!status.period_us && !status.timeout_us) || validServoTiming(status.period_us, status.timeout_us)) &&
+            body.put(static_cast<std::uint16_t>(status.phase)) &&
+            body.put(static_cast<std::uint16_t>(status.reason)) &&
+            body.put(status.period_us) && body.put(status.timeout_us) &&
+            body.put(status.received_sample) && body.put(status.applied_sample);
+    }
+    case Kind::ServoEnd:
+    case Kind::ServoQuery:
+        return true;
+    default:
+        return false;
+    }
+}
+inline bool decodeServo(base::Reader& body, Packet& p) {
+    switch (p.kind) {
+    case Kind::ServoOpen: {
+        auto& open = p.servo_open;
+        return body.get(open.component) && body.get(open.period_us) && body.get(open.timeout_us) &&
+            !body.remaining() && open.component && validServoTiming(open.period_us, open.timeout_us);
+    }
+    case Kind::ServoUpdate: {
+        auto& update = p.servo_update;
+        std::uint16_t reserved;
+        if (!body.get(update.sample) || !body.get(update.acquired_us) ||
+            !body.get(update.joint_count) || !body.get(reserved) || reserved ||
+            !update.sample || !update.acquired_us || !update.joint_count ||
+            update.joint_count > update.radians.size() || body.remaining() != 4u * update.joint_count)
+            return false;
+        for (std::size_t i = 0; i < update.joint_count; ++i)
+            if (!getFloat(body, update.radians[i])) return false;
+        return true;
+    }
+    case Kind::ServoStatus: {
+        auto& status = p.servo_status;
+        std::uint16_t phase, reason;
+        if (!body.get(phase) || !body.get(reason) || !body.get(status.period_us) ||
+            !body.get(status.timeout_us) || !body.get(status.received_sample) ||
+            !body.get(status.applied_sample) || body.remaining()) return false;
+        status.phase = static_cast<ServoPhase>(phase);
+        status.reason = static_cast<Reason>(reason);
+        return status.phase <= ServoPhase::Fault && status.reason <= Reason::Planner &&
+            status.applied_sample <= status.received_sample &&
+            ((!status.period_us && !status.timeout_us) || validServoTiming(status.period_us, status.timeout_us));
+    }
+    case Kind::ServoEnd:
+    case Kind::ServoQuery:
+        return !body.remaining();
+    default:
+        return false;
+    }
+}
 inline bool encode(const Packet& p, std::vector<std::uint8_t>& out) {
     if (!valid(p.context)) return false;
     base::Writer body;
@@ -98,6 +208,8 @@ inline bool encode(const Packet& p, std::vector<std::uint8_t>& out) {
         if (p.status.phase < Phase::Received || p.status.phase > Phase::Unknown || p.status.reason > Reason::Planner) return false;
         if (!body.put(static_cast<std::uint16_t>(p.status.phase)) || !body.put(static_cast<std::uint16_t>(p.status.reason)) ||
             !body.put(p.status.execution_sequence) || !body.put(p.status.diagnostics)) return false;
+    } else if (isServo(p.kind)) {
+        if (!encodeServo(p, body)) return false;
     } else if (p.kind != Kind::Query) return false;
     if (kHeaderSize + body.data.size() + kTagSize > kMaxDatagram) return false;
     const auto& c = p.context;
@@ -151,6 +263,8 @@ inline bool decode(const std::uint8_t* data, std::size_t size, Packet& out) {
         if (r.remaining() != 16 || !r.get(phase) || !r.get(reason) || !r.get(p.status.execution_sequence) ||
             !r.get(p.status.diagnostics) || phase < 1 || phase > 8 || reason > 10) return false;
         p.status.phase = static_cast<Phase>(phase); p.status.reason = static_cast<Reason>(reason);
+    } else if (isServo(p.kind)) {
+        if (!decodeServo(r, p)) return false;
     } else if (p.kind != Kind::Query || r.remaining()) return false;
     out = std::move(p); return true;
 }
