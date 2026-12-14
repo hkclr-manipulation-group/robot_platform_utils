@@ -15,7 +15,7 @@ enum class MotionControl{kJoint, kNull, kTask, kMotor, kTaskLine, kControlAlgori
 enum OrientControl{kEnd, kBase};
 // Keep the existing numeric values stable because this enum is serialized over UDP.
 // kDirect is appended for high-rate SDK position streaming without interpolation.
-enum InterpolationMethod{kLinear, kCos, kCubic, kQuintic, kNone, kQuinticPath, kDirect};
+enum InterpolationMethod{kLinear, kCos, kCubic, kQuintic, kNone, kQuinticPath, kDirect, kDoubleS};
 enum class InterpolationMotionPhase{kInitialized, kAcceleration, kConstantVelocity, kDeceleration, kFinished, kInterrupted};
 enum class ControlType{kInvalid=-1, kPosition, kVelocity, kTorque};
 enum class CameraMode{kCapturing, kStreaming};
