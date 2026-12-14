@@ -1,15 +1,19 @@
 #ifndef CUARM_MESSAGE_HANDLER_H
 #define CUARM_MESSAGE_HANDLER_H
 
+#include <cstddef>
 #include <cstring>   // for strcpy
 #include <type_traits> // for is_same_v
 #include <stdexcept> // for runtime_error
 
 #include "cuarm_state.h"
 
+inline constexpr int CUARM_UDP_PACKET_CAPACITY = 16384;
+
 struct CuarmMessageHandler{
     static void pack_panel_command(PanelCommand* panel, char* send_buffer, int buffer_size);
     static void unpack_panel_command(PanelCommand* panel, char* receive_buffer);
+    static bool unpack_panel_command_checked(PanelCommand* output, const char* data, size_t length);
     static void pack_panel_state(PanelState* state, char* send_buffer, int buffer_size);
     static void unpack_panel_state(PanelState* state, char* receive_buffer);
 
@@ -17,6 +21,7 @@ struct CuarmMessageHandler{
     static void unpack_planner_command(PlannerCommand* command, char* receive_buffer);
     static void pack_planner_state(PlannerState* state, char* send_buffer, int buffer_size);
     static void unpack_planner_state(PlannerState* state, char* receive_buffer);
+    static bool unpack_planner_state_checked(PlannerState* output, const char* data, size_t length);
 
     //Panel Remote Page
     static void pack_remote_panel_command(RemotePanelCommand* command, char* send_buffer, int buffer_size);
