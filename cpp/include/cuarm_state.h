@@ -30,7 +30,7 @@ enum class ControlAlgorithm{
     kNullAdmittance,
 };
 enum class PanelRemoteState{kStop, kStart};
-enum class PanelTargetMode{kSinglePoint, kWaypoint, kRawSinglePoint};
+enum class PanelTargetMode{kSinglePoint, kWaypoint, kRawSinglePoint, kBlendedSinglePoint};
 enum ComponentType{kArm, kGripper};
 enum ConnectionState{kWaiting, kRemote, kShutDown};
 enum class LineMoveStrategy {
