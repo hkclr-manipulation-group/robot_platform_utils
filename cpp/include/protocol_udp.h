@@ -15,9 +15,10 @@ constexpr std::uint64_t kCartesianPose = 1ull << 10, kCartesianLine = 1ull << 11
 constexpr std::uint64_t kMixedFeatures = kFeatures | kCartesianPose | kCartesianLine | kMixedSpace;
 constexpr std::uint64_t kJointPositionServo = 1ull << 13;
 constexpr std::uint64_t kJointPositionServoVelocityActuator = 1ull << 14;
+constexpr std::uint64_t kJointTrajectory = 1ull << 15;
 enum class Kind : std::uint16_t {
     Submit = 1, Query = 2, Status = 3,
-    ServoOpen = 4, ServoUpdate = 5, ServoEnd = 6, ServoQuery = 7, ServoStatus = 8
+    ServoOpen = 4, ServoUpdate = 5, ServoEnd = 6, ServoQuery = 7, ServoStatus = 8, TrajectoryBatch = 9
 };
 enum class Phase : std::uint16_t { Received = 1, Accepted = 2, Running = 3, Succeeded = 4,
     Failed = 5, Superseded = 6, Expired = 7, Unknown = 8 };
@@ -62,6 +63,14 @@ struct ServoStatus {
     std::uint64_t received_sample = 0;
     std::uint64_t applied_sample = 0;
 };
+struct TrajectoryPoint {
+    std::uint64_t time_us = 0;
+    std::vector<float> position, velocity; // rad, rad/s
+};
+struct TrajectoryBatch {
+    std::uint64_t sequence = 0;
+    std::vector<TrajectoryPoint> points;
+};
 struct Packet {
     Kind kind = Kind::Submit;
     Context context; // For servo packets, command is the session-scoped stream ID.
@@ -70,6 +79,7 @@ struct Packet {
     ServoOpen servo_open;
     ServoUpdate servo_update;
     ServoStatus servo_status;
+    TrajectoryBatch trajectory_batch;
 };
 inline bool isServo(Kind kind) {
     return kind >= Kind::ServoOpen && kind <= Kind::ServoStatus;
@@ -114,6 +124,48 @@ inline bool getFloat(base::Reader& r, float& v) {
 }
 inline bool looksV2(const std::uint8_t* data, std::size_t size) {
     return data && size >= 4 && data[0] == 'S' && data[1] == 'R' && data[2] == 'U' && data[3] == '2';
+}
+// Datagram budget includes the authenticated envelope. Check before allocating
+// point storage on decode or serializing a caller-provided batch.
+inline bool validTrajectoryShape(std::size_t joints, std::size_t points) {
+    return joints && joints <= base::kMaxJoints && points &&
+        points <= (kMaxDatagram - kHeaderSize - kTagSize - 12) / (8 + 8 * joints);
+}
+inline bool encodeTrajectory(const TrajectoryBatch& batch, base::Writer& body) {
+    if (!batch.sequence || batch.points.empty()) return false;
+    const auto joints = batch.points.front().position.size();
+    if (!validTrajectoryShape(joints, batch.points.size()) ||
+        !body.put(batch.sequence) || !body.put(static_cast<std::uint16_t>(joints)) ||
+        !body.put(static_cast<std::uint16_t>(batch.points.size()))) return false;
+    std::uint64_t previous = 0;
+    bool first = true;
+    for (const auto& point : batch.points) {
+        if (point.position.size() != joints || point.velocity.size() != joints ||
+            (!first && point.time_us <= previous) || !body.put(point.time_us)) return false;
+        for (float q : point.position) if (!std::isfinite(q) || !putFloat(body, q)) return false;
+        for (float v : point.velocity) if (!std::isfinite(v) || !putFloat(body, v)) return false;
+        previous = point.time_us;
+        first = false;
+    }
+    return true;
+}
+inline bool decodeTrajectory(base::Reader& body, TrajectoryBatch& batch) {
+    std::uint16_t joints, count;
+    if (!body.get(batch.sequence) || !batch.sequence || !body.get(joints) ||
+        !body.get(count) || !validTrajectoryShape(joints, count) ||
+        body.remaining() != count * (8u + 8u * joints)) return false;
+    batch.points.resize(count);
+    std::uint64_t previous = 0;
+    for (std::size_t i = 0; i < count; ++i) {
+        auto& point = batch.points[i];
+        if (!body.get(point.time_us) || (i && point.time_us <= previous)) return false;
+        point.position.resize(joints);
+        point.velocity.resize(joints);
+        for (float& q : point.position) if (!getFloat(body, q)) return false;
+        for (float& v : point.velocity) if (!getFloat(body, v)) return false;
+        previous = point.time_us;
+    }
+    return true;
 }
 inline bool encodeServo(const Packet& p, base::Writer& body) {
     switch (p.kind) {
@@ -209,6 +261,8 @@ inline bool encode(const Packet& p, std::vector<std::uint8_t>& out) {
         if (p.status.phase < Phase::Received || p.status.phase > Phase::Unknown || p.status.reason > Reason::Planner) return false;
         if (!body.put(static_cast<std::uint16_t>(p.status.phase)) || !body.put(static_cast<std::uint16_t>(p.status.reason)) ||
             !body.put(p.status.execution_sequence) || !body.put(p.status.diagnostics)) return false;
+    } else if (p.kind == Kind::TrajectoryBatch) {
+        if (!encodeTrajectory(p.trajectory_batch, body)) return false;
     } else if (isServo(p.kind)) {
         if (!encodeServo(p, body)) return false;
     } else if (p.kind != Kind::Query) return false;
@@ -264,6 +318,8 @@ inline bool decode(const std::uint8_t* data, std::size_t size, Packet& out) {
         if (r.remaining() != 16 || !r.get(phase) || !r.get(reason) || !r.get(p.status.execution_sequence) ||
             !r.get(p.status.diagnostics) || phase < 1 || phase > 8 || reason > 10) return false;
         p.status.phase = static_cast<Phase>(phase); p.status.reason = static_cast<Reason>(reason);
+    } else if (p.kind == Kind::TrajectoryBatch) {
+        if (!decodeTrajectory(r, p.trajectory_batch)) return false;
     } else if (isServo(p.kind)) {
         if (!decodeServo(r, p)) return false;
     } else if (p.kind != Kind::Query || r.remaining()) return false;
