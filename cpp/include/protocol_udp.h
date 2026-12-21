@@ -17,6 +17,7 @@ constexpr std::uint64_t kJointPositionServo = 1ull << 13;
 constexpr std::uint64_t kJointPositionServoVelocityActuator = 1ull << 14;
 constexpr std::uint64_t kJointTrajectory = 1ull << 15;
 constexpr std::uint64_t kJointVelocityServo = 1ull << 16;
+constexpr std::uint64_t kTrajectoryFinalBatch = 1ull << 17;
 enum class Kind : std::uint16_t {
     Submit = 1, Query = 2, Status = 3,
     ServoOpen = 4, ServoUpdate = 5, ServoEnd = 6, ServoQuery = 7, ServoStatus = 8, TrajectoryBatch = 9, VelocityOpen = 10, VelocityUpdate = 11
@@ -24,7 +25,7 @@ enum class Kind : std::uint16_t {
 enum class Phase : std::uint16_t { Received = 1, Accepted = 2, Running = 3, Succeeded = 4,
     Failed = 5, Superseded = 6, Expired = 7, Unknown = 8 };
 enum class Reason : std::uint16_t { None = 0, Invalid = 1, Unsupported = 2, Revision = 3,
-    Expired = 4, Ownership = 5, Fault = 6, Capacity = 7, Conflict = 8, NotFound = 9, Planner = 10 };
+    Expired = 4, Ownership = 5, Fault = 6, Capacity = 7, Conflict = 8, NotFound = 9, Planner = 10, SettleTimeout = 11 };
 struct Context {
     std::uint16_t client = 0;
     std::uint32_t session = 0, sequence = 0;
@@ -72,6 +73,7 @@ struct TrajectoryPoint {
 struct TrajectoryBatch {
     std::uint64_t sequence = 0;
     std::vector<TrajectoryPoint> points;
+    bool final = false;
 };
 struct Packet {
     Kind kind = Kind::Submit;
@@ -139,7 +141,7 @@ inline bool encodeTrajectory(const TrajectoryBatch& batch, base::Writer& body) {
     const auto joints = batch.points.front().position.size();
     if (!validTrajectoryShape(joints, batch.points.size()) ||
         !body.put(batch.sequence) || !body.put(static_cast<std::uint16_t>(joints)) ||
-        !body.put(static_cast<std::uint16_t>(batch.points.size()))) return false;
+        !body.put(static_cast<std::uint16_t>(batch.points.size() | (batch.final ? 0x8000 : 0)))) return false;
     std::uint64_t previous = 0;
     bool first = true;
     for (const auto& point : batch.points) {
@@ -155,8 +157,10 @@ inline bool encodeTrajectory(const TrajectoryBatch& batch, base::Writer& body) {
 inline bool decodeTrajectory(base::Reader& body, TrajectoryBatch& batch) {
     std::uint16_t joints, count;
     if (!body.get(batch.sequence) || !batch.sequence || !body.get(joints) ||
-        !body.get(count) || !validTrajectoryShape(joints, count) ||
-        body.remaining() != count * (8u + 8u * joints)) return false;
+        !body.get(count)) return false;
+    batch.final = (count & 0x8000) != 0;
+    count &= 0x7fff;
+    if (!validTrajectoryShape(joints, count) || body.remaining() != count * (8u + 8u * joints)) return false;
     batch.points.resize(count);
     std::uint64_t previous = 0;
     for (std::size_t i = 0; i < count; ++i) {
@@ -191,7 +195,7 @@ inline bool encodeServo(const Packet& p, base::Writer& body) {
     }
     case Kind::ServoStatus: {
         const auto& status = p.servo_status;
-        return status.phase <= ServoPhase::Fault && status.reason <= Reason::Planner &&
+        return status.phase <= ServoPhase::Fault && status.reason <= Reason::SettleTimeout &&
             status.applied_sample <= status.received_sample &&
             ((!status.period_us && !status.timeout_us) || validServoTiming(status.period_us, status.timeout_us)) &&
             body.put(static_cast<std::uint16_t>(status.phase)) &&
@@ -236,7 +240,7 @@ inline bool decodeServo(base::Reader& body, Packet& p) {
             !body.get(status.applied_sample) || body.remaining()) return false;
         status.phase = static_cast<ServoPhase>(phase);
         status.reason = static_cast<Reason>(reason);
-        return status.phase <= ServoPhase::Fault && status.reason <= Reason::Planner &&
+        return status.phase <= ServoPhase::Fault && status.reason <= Reason::SettleTimeout &&
             status.applied_sample <= status.received_sample &&
             ((!status.period_us && !status.timeout_us) || validServoTiming(status.period_us, status.timeout_us));
     }
