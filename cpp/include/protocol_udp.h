@@ -16,9 +16,10 @@ constexpr std::uint64_t kMixedFeatures = kFeatures | kCartesianPose | kCartesian
 constexpr std::uint64_t kJointPositionServo = 1ull << 13;
 constexpr std::uint64_t kJointPositionServoVelocityActuator = 1ull << 14;
 constexpr std::uint64_t kJointTrajectory = 1ull << 15;
+constexpr std::uint64_t kJointVelocityServo = 1ull << 16;
 enum class Kind : std::uint16_t {
     Submit = 1, Query = 2, Status = 3,
-    ServoOpen = 4, ServoUpdate = 5, ServoEnd = 6, ServoQuery = 7, ServoStatus = 8, TrajectoryBatch = 9
+    ServoOpen = 4, ServoUpdate = 5, ServoEnd = 6, ServoQuery = 7, ServoStatus = 8, TrajectoryBatch = 9, VelocityOpen = 10, VelocityUpdate = 11
 };
 enum class Phase : std::uint16_t { Received = 1, Accepted = 2, Running = 3, Succeeded = 4,
     Failed = 5, Superseded = 6, Expired = 7, Unknown = 8 };
@@ -47,6 +48,7 @@ struct ServoOpen {
     std::uint32_t component = 0;
     std::uint32_t period_us = 0;
     std::uint32_t timeout_us = 0;
+    bool velocity_mode = false; // derived from wire kind
 };
 struct ServoUpdate {
     std::uint64_t sample = 0;
@@ -82,7 +84,8 @@ struct Packet {
     TrajectoryBatch trajectory_batch;
 };
 inline bool isServo(Kind kind) {
-    return kind >= Kind::ServoOpen && kind <= Kind::ServoStatus;
+    return (kind >= Kind::ServoOpen && kind <= Kind::ServoStatus) ||
+        kind == Kind::VelocityOpen || kind == Kind::VelocityUpdate;
 }
 inline bool validServoTiming(std::uint32_t period_us, std::uint32_t timeout_us) {
     return period_us && timeout_us > period_us && timeout_us <= 5000000;
@@ -169,11 +172,13 @@ inline bool decodeTrajectory(base::Reader& body, TrajectoryBatch& batch) {
 }
 inline bool encodeServo(const Packet& p, base::Writer& body) {
     switch (p.kind) {
+    case Kind::VelocityOpen:
     case Kind::ServoOpen: {
         const auto& open = p.servo_open;
         return open.component && validServoTiming(open.period_us, open.timeout_us) &&
             body.put(open.component) && body.put(open.period_us) && body.put(open.timeout_us);
     }
+    case Kind::VelocityUpdate:
     case Kind::ServoUpdate: {
         const auto& update = p.servo_update;
         if (!update.sample || !update.acquired_us || !update.joint_count ||
@@ -203,11 +208,14 @@ inline bool encodeServo(const Packet& p, base::Writer& body) {
 }
 inline bool decodeServo(base::Reader& body, Packet& p) {
     switch (p.kind) {
+    case Kind::VelocityOpen:
     case Kind::ServoOpen: {
         auto& open = p.servo_open;
+        open.velocity_mode = p.kind == Kind::VelocityOpen;
         return body.get(open.component) && body.get(open.period_us) && body.get(open.timeout_us) &&
             !body.remaining() && open.component && validServoTiming(open.period_us, open.timeout_us);
     }
+    case Kind::VelocityUpdate:
     case Kind::ServoUpdate: {
         auto& update = p.servo_update;
         std::uint16_t reserved;
