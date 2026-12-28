@@ -1,7 +1,7 @@
 #include <time_utils.h>
 #include <time.h>
 
-#if defined(_WIN32) || defined(WIN32)
+#if defined(_WIN32) || defined(WIN32) || defined(__APPLE__)
     #include <chrono>
     #include <thread>
 #else
@@ -13,7 +13,7 @@ namespace robot::platform {
     {
         if (sleep_time_in_us < 0)
             return;
-    #if defined(_WIN32) || defined(WIN32)
+    #if defined(_WIN32) || defined(WIN32) || defined(__APPLE__)
         std::this_thread::sleep_for(std::chrono::microseconds(sleep_time_in_us));
     #else
         struct timespec ts;
@@ -27,7 +27,7 @@ namespace robot::platform {
         #ifdef KERNEL_XENOMAI
             RTIME now = rt_timer_read();
             return now / 1000;
-        #elif defined(_WIN32) || defined(WIN32)
+        #elif defined(_WIN32) || defined(WIN32) || defined(__APPLE__)
             return std::chrono::duration_cast<std::chrono::microseconds>(
                 std::chrono::system_clock::now().time_since_epoch()).count();
         #else // preempt_rt, linux
