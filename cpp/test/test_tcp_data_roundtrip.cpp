@@ -28,7 +28,6 @@ public:
             return false;
         }
         received_ = receipt.data;
-        stop_server_.store(true);
         return true;
     }
 
@@ -53,6 +52,7 @@ int main() {
     std::vector<std::uint8_t> received;
     UploadHandler handler(received);
 
+    std::atomic<bool> exited{false};
     std::thread server_thread([&]() {
         TcpDataServer server;
         if (!server.listen(kHost, kPort)) {
@@ -61,6 +61,7 @@ int main() {
         }
 
         server.serveForever(handler, [&]() { return handler.stop_server_.load(); }, permissiveAuthValidator());
+        exited.store(true);
     });
 
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
@@ -96,8 +97,18 @@ int main() {
     }
     std::cout << "upload ok\n";
 
+    // Leave the authenticated connection idle while requesting shutdown.
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    handler.stop_server_.store(true);
+    for (int i = 0; i < 150 && !exited.load(); ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    const bool stopped_with_client = exited.load();
     client.close();
     server_thread.join();
+    if (!stopped_with_client) {
+        std::cerr << "server shutdown required a client disconnect\n";
+        return 1;
+    }
 
     if (received != payload) {
         std::cerr << "payload mismatch\n";

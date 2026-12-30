@@ -36,7 +36,6 @@ public:
             out.write(reinterpret_cast<const char*>(receipt.data.data()),
                       static_cast<std::streamsize>(receipt.data.size()));
         }
-        stop_server_.store(true);
         return static_cast<bool>(out);
     }
 

@@ -92,8 +92,8 @@ bool TcpDataServer::sendRpcResponse(std::uint32_t sequence, std::uint32_t status
 }
 
 bool TcpDataServer::sendDownloadStream(std::uint32_t sequence, const std::string& name,
-                                       const std::vector<std::uint8_t>& data, int timeout_usec) {
-    (void)timeout_usec;
+                                       const std::vector<std::uint8_t>& data,
+                                       const std::function<bool()>& stop_requested) {
 
     std::vector<std::uint8_t> begin_payload(sizeof(std::uint32_t) + name.size() + sizeof(std::uint32_t));
     std::uint32_t name_len = static_cast<std::uint32_t>(name.size());
@@ -112,6 +112,7 @@ bool TcpDataServer::sendDownloadStream(std::uint32_t sequence, const std::string
 
     std::size_t sent = 0;
     while (sent < data.size()) {
+        if (stop_requested && stop_requested()) return false;
         const std::size_t remaining = data.size() - sent;
         const std::uint32_t chunk_size =
             static_cast<std::uint32_t>(std::min(remaining, static_cast<std::size_t>(tcp_data::kDefaultChunkSize)));
@@ -142,15 +143,18 @@ std::uint32_t TcpDataServer::authorizeRequest(const SessionAuthValidator& auth_v
 }
 
 bool TcpDataServer::handleClient(DataChannelHandler& handler, int timeout_usec,
-                                 const SessionAuthValidator& auth_validator) {
+                                 const SessionAuthValidator& auth_validator,
+                                 const std::function<bool()>& stop_requested) {
     BlobReceipt active{};
     std::uint32_t active_sequence = 0;
     bool transfer_open = false;
 
     while (tcp_server_has_client(node_)) {
+        if (stop_requested && stop_requested()) return false;
         const int frame_len = tcp_recv_frame(node_, rx_buffer_.data(),
                                              static_cast<std::uint32_t>(rx_buffer_.size()), timeout_usec);
 
+        if (stop_requested && stop_requested()) return false;
         if (frame_len <= 0) {
             if (frame_len < 0) {
                 tcp_server_clear_client(node_);
@@ -286,7 +290,7 @@ bool TcpDataServer::handleClient(DataChannelHandler& handler, int timeout_usec,
                 }
 
                 if (!rpc.download_data.empty()) {
-                    if (!sendDownloadStream(header->sequence, rpc.download_name, rpc.download_data, timeout_usec)) {
+                    if (!sendDownloadStream(header->sequence, rpc.download_name, rpc.download_data, stop_requested)) {
                         return false;
                     }
                 }
@@ -312,7 +316,7 @@ void TcpDataServer::serveForever(DataChannelHandler& handler, const std::functio
             tcp_server_wait_client(node_, kTimeoutUsec, buffer_size_);
             continue;
         }
-        handleClient(handler, kTimeoutUsec, auth_validator);
+        handleClient(handler, kTimeoutUsec, auth_validator, stop_requested);
     }
 }
 

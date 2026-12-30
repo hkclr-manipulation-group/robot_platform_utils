@@ -81,8 +81,9 @@ private:
     bool sendRpcResponse(std::uint32_t sequence, std::uint32_t status_code,
                          const std::vector<std::uint8_t>& body);
     bool sendDownloadStream(std::uint32_t sequence, const std::string& name,
-                              const std::vector<std::uint8_t>& data, int timeout_usec);
-    bool handleClient(DataChannelHandler& handler, int timeout_usec, const SessionAuthValidator& auth_validator);
+                              const std::vector<std::uint8_t>& data, const std::function<bool()>& stop_requested);
+    bool handleClient(DataChannelHandler& handler, int timeout_usec, const SessionAuthValidator& auth_validator,
+                      const std::function<bool()>& stop_requested);
     std::uint32_t authorizeRequest(const SessionAuthValidator& auth_validator, const tcp_data::RpcSessionAuth& auth,
                                    std::string& error_message) const;
 
